@@ -1,0 +1,72 @@
+{
+ "title": "هندسة البرمجيات 3",
+ "audience": "السنة الخامسة، كلية الهندسة المعلوماتية",
+ "teaser": {
+  "question": "ماذا يطبع هذا السطر؟",
+  "code": "late_days = 0\nprint(round(late_days * 0.5, 2))",
+  "options": [
+   "0",
+   "0.0",
+   "0.00"
+  ],
+  "answer": 1,
+  "feedback": [
+   "الضرب بعدد عشري ينتج `float`، فتظهر الفاصلة.",
+   "صحيح. `0 * 0.5` ناتجها `float`، و `round` لا تغيّر النوع.",
+   "`round` لا تضيف أصفاراً. هذا عمل التنسيق `:.2f`."
+  ]
+ },
+ "lectures": [
+  {
+   "number": 1,
+   "title": "البرمجة الكائنية ونمذجة UML",
+   "available": true,
+   "file": "lecture-01.json",
+   "version": "c966028799",
+   "summary": "من صنف يحمي بياناته إلى مكتبة كاملة: التغليف، التجريد، تعدد الأشكال، الاستثناءات، والاختبارات.",
+   "counts": {
+    "study": 12,
+    "outputs": 16,
+    "writing": 13,
+    "bugs": 14,
+    "mcq": 10
+   },
+   "minutes": 127
+  },
+  {
+   "number": 2,
+   "title": "المعمارية الطبقية ونمط العميل/الخادم",
+   "available": false
+  },
+  {
+   "number": 3,
+   "title": "أنماط الإنشاء (1): Singleton و Factory Method",
+   "available": false
+  },
+  {
+   "number": 4,
+   "title": "أنماط الإنشاء (2): Abstract Factory و Prototype",
+   "available": false
+  },
+  {
+   "number": 5,
+   "title": "الأنماط البنيوية (1): Proxy و Composite",
+   "available": false
+  },
+  {
+   "number": 6,
+   "title": "النمط البنيوي Decorator: أغلفة تضيف سلوكاً",
+   "available": false
+  },
+  {
+   "number": 7,
+   "title": "نمط State: عندما يغيّر الكائن سلوكه",
+   "available": false
+  },
+  {
+   "number": 8,
+   "title": null,
+   "available": false
+  }
+ ]
+}

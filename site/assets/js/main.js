@@ -1,0 +1,166 @@
+import { h, icon, toast } from './dom.js';
+import { loadCourse, loadLecture } from './data.js';
+import { load, onExternalChange, storageProblem } from './store.js';
+import { lockRunner } from './runner.js';
+import { submitExam } from './exam-core.js';
+import { home, lectureHub } from './views/home.js';
+import { study } from './views/study.js';
+import { questionList, questionPage } from './views/practice.js';
+import { mcqHome, mcqTrain, mcqTest } from './views/mcq.js';
+import { examSetup, examRun, examLock } from './views/exam.js';
+import { examResult } from './views/result.js';
+import { progress } from './views/progress.js';
+
+const main = document.getElementById('main');
+let cleanup = null;
+let renderId = 0;
+
+// المسار -> الصفحة. إضافة محاضرة لا تحتاج أي مسار جديد.
+const ROUTES = [
+  [/^\/?$/, () => home()],
+  [/^\/progress$/, (ctx) => progress(ctx)],
+  [/^\/result\/(\w+)$/, async (ctx, id) => {
+    const exam = load().exams.find((e) => e.id === id);
+    return exam && examResult({ ...ctx, lecture: await loadLecture(exam.lecture), id });
+  }],
+  [/^\/l\/(\d+)$/, withLecture((ctx) => lectureHub(ctx))],
+  [/^\/l\/(\d+)\/study(?:\/([\w-]+))?$/, withLecture((ctx, id) => study({ ...ctx, id }))],
+  [/^\/l\/(\d+)\/(output|write|bugs)$/, withLecture((ctx, path) => questionList({ ...ctx, type: typeOf(path) }))],
+  [/^\/l\/(\d+)\/(output|write|bugs)\/([\w-]+)$/, withLecture((ctx, path, id) => questionPage({ ...ctx, type: typeOf(path), id }))],
+  [/^\/l\/(\d+)\/mcq$/, withLecture((ctx) => mcqHome(ctx))],
+  [/^\/l\/(\d+)\/mcq\/train$/, withLecture((ctx) => mcqTrain(ctx))],
+  [/^\/l\/(\d+)\/mcq\/wrong$/, withLecture((ctx) => mcqTrain({ ...ctx, wrongOnly: true }))],
+  [/^\/l\/(\d+)\/mcq\/test$/, withLecture((ctx) => mcqTest(ctx))],
+  [/^\/l\/(\d+)\/exam$/, withLecture((ctx) => examSetup(ctx))],
+];
+const typeOf = (path) => (path === 'bugs' ? 'bug' : path);
+
+function withLecture(view) {
+  return async (ctx, number, ...rest) => {
+    const lecture = await loadLecture(number);
+    return lecture ? view({ ...ctx, lecture }, ...rest) : undefined;
+  };
+}
+
+function navigate(hash) {
+  if (location.hash === hash) render(); else location.hash = hash;
+}
+
+async function resolve(path, ctx) {
+  const { exam } = load();
+  if (exam && Date.now() >= exam.endsAt) {
+    // انتهى الوقت والصفحة مغلقة: نسلّم ما حُفظ ونعرض النتيجة أياً كانت الصفحة المطلوبة
+    const id = submitExam(await loadLecture(exam.lecture), { auto: true });
+    toast('انتهى وقت الامتحان، وسُلّمت إجاباتك المحفوظة');
+    navigate(`#/result/${id}`);
+    return null;
+  }
+  lockRunner(Boolean(exam));
+  if (exam) {
+    const lecture = await loadLecture(exam.lecture);
+    return path === '/exam' ? examRun({ ...ctx, lecture }) : examLock({ ...ctx, lecture });
+  }
+  if (path === '/exam') { navigate(`#/l/${currentLecture(path)}/exam`); return null; }
+  for (const [pattern, view] of ROUTES) {
+    const match = pattern.exec(path);
+    if (match) return view(ctx, ...match.slice(1));
+  }
+  return undefined;
+}
+
+async function render() {
+  renderId += 1;
+  const id = renderId;
+  const path = decodeURIComponent(location.hash.slice(1)) || '/';
+  // التنظيف أولاً: يحفظ المسودات قبل أن تقرأ الصفحة الجديدة التخزين
+  cleanup?.();
+  cleanup = null;
+  let page;
+  try {
+    page = await resolve(path, { navigate, rerender: render });
+  } catch (error) {
+    console.error(error);
+    page = { title: 'تعذر التحميل', el: h('section', { class: 'lock' }, h('h1', null, 'تعذر تحميل المحتوى'), h('p', null, 'تحقق من الاتصال ثم أعد المحاولة. تقدمك محفوظ.'), h('button', { class: 'btn primary', type: 'button', onclick: render }, icon('reset'), 'أعد المحاولة')) };
+  }
+  if (id !== renderId) { page?.cleanup?.(); return; }   // انتقل المستخدم أثناء التحميل
+  if (page === null) return;
+  const found = Boolean(page);
+  page ||= { title: 'صفحة غير موجودة', el: h('section', { class: 'lock' }, h('h1', null, 'هذه الصفحة غير موجودة'), h('p', null, 'ربما تغيّر الرابط، أو أن المحاضرة غير متاحة بعد.'), h('a', { class: 'btn primary', href: '#/' }, icon('home'), 'الصفحة الرئيسية')) };
+  cleanup = page.cleanup;
+  document.title = path === '/' ? 'SE3 Exam Lab' : `${page.title} | SE3 Exam Lab`;
+  document.body.classList.toggle('in-exam', Boolean(load().exam));
+  page.el.classList.add('page');
+  main.replaceChildren(page.el);
+  paintNav(found ? path : '');              // رابط خاطئ لا يغيّر وجهة أزرار التنقل
+  if (id > 1) { window.scrollTo(0, 0); main.focus({ preventScroll: true }); }
+}
+
+// ---------------------------------------------------------------- الترويسة والتنقل
+const NAV = [
+  [() => '#/', 'المقرر', 'home', (p) => p === '/'],
+  [(n) => `#/l/${n}/study`, 'الدراسة', 'book', (p) => /\/study/.test(p)],
+  [(n) => `#/l/${n}`, 'التدريب', 'pencil', (p) => /^\/l\/\d+(\/(output|write|bugs|mcq).*)?$/.test(p)],
+  [(n) => `#/l/${n}/exam`, 'الامتحان', 'exam', (p) => /exam|result/.test(p)],
+  [() => '#/progress', 'تقدمي', 'chart', (p) => p === '/progress'],
+];
+
+// روابط الترويسة تتبع المحاضرة المفتوحة، أو آخر محاضرة زارها الطالب.
+function currentLecture(path) {
+  const inPath = /^\/l\/(\d+)/.exec(path) || /^#\/l\/(\d+)/.exec(load().last?.hash || '');
+  return inPath ? inPath[1] : '1';
+}
+
+function paintNav(path) {
+  document.querySelectorAll('[data-nav]').forEach((link) => {
+    const [href, , , isActive] = NAV[Number(link.dataset.nav)];
+    link.setAttribute('href', href(currentLecture(path)));
+    const active = isActive(path);
+    if (active) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');
+  });
+}
+
+function buildChrome() {
+  const links = () => NAV.map(([href, label, name], i) => h('a', { href: href('1'), dataset: { nav: i } }, icon(name), h('span', null, label)));
+  const root = document.documentElement;
+  const toggle = h('button', { class: 'icon-btn', type: 'button', onclick: () => {
+    root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    try { localStorage.setItem('se3lab.theme', root.dataset.theme); } catch { /* يبقى الاختيار لهذه الجلسة */ }
+    paintToggle();
+  } });
+  function paintToggle() {
+    const dark = root.dataset.theme === 'dark';
+    toggle.replaceChildren(icon(dark ? 'sun' : 'moon'));
+    const label = dark ? 'الوضع النهاري' : 'الوضع الليلي';
+    toggle.setAttribute('aria-label', label);
+    toggle.title = label;
+    document.querySelector('meta[name="theme-color"]').content = dark ? '#0c1424' : '#f4f7fb';
+  }
+  paintToggle();
+  document.getElementById('header').append(h('div', { class: 'header-inner' },
+    h('a', { class: 'brand', href: '#/', 'aria-label': 'SE3 Exam Lab، الصفحة الرئيسية', dir: 'ltr' }, h('span', { class: 'brand-mark', 'aria-hidden': 'true' }, 'SE', h('sup', null, '3')), h('span', { class: 'brand-name' }, 'Exam Lab')),
+    h('nav', { class: 'top-nav', 'aria-label': 'التنقل الرئيسي' }, links()), toggle));
+  document.getElementById('tabbar').append(...links());
+}
+
+function loadFonts() {
+  // بعد أول رسم، كي لا يؤخر الخط ظهور المحتوى. عند تعذره تُستخدم خطوط النظام.
+  const link = h('link', { rel: 'stylesheet', href: 'https://fonts.googleapis.com/css2?family=Alexandria:wght@500;600;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap' });
+  document.head.append(link);
+}
+
+buildChrome();
+// رابط التجاوز لا يمكنه تغيير العنوان لأن الموجّه يعتمد عليه
+document.querySelector('.skip').addEventListener('click', (event) => { event.preventDefault(); main.focus(); });
+window.addEventListener('hashchange', render);
+onExternalChange((state) => {
+  // بدأ امتحان أو انتهى في تبويب آخر: نطبّق القفل هنا أيضاً
+  if (Boolean(state.exam) !== document.body.classList.contains('in-exam')) render();
+});
+document.addEventListener('visibilitychange', () => {
+  const { exam } = load();
+  if (!document.hidden && exam && Date.now() >= exam.endsAt && location.hash !== '#/exam') render();
+});
+await render();
+loadFonts();
+if (storageProblem.message) toast(storageProblem.message, 'bad');
+loadCourse().catch(() => {});
