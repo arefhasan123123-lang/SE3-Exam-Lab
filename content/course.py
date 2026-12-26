@@ -20,7 +20,7 @@ COURSE = dict(
         dict(number=1, title="البرمجة الكائنية ونمذجة UML", available=True),
         dict(number=2, title="المعمارية الطبقية ونمط العميل/الخادم", available=True),
         dict(number=3, title="أنماط الإنشاء (1): Singleton و Factory Method", available=True),
-        dict(number=4, title="أنماط الإنشاء (2): Abstract Factory و Prototype", available=False),
+        dict(number=4, title="أنماط الإنشاء (2): Abstract Factory و Prototype", available=True),
         dict(number=5, title="الأنماط البنيوية (1): Proxy و Composite", available=False),
         dict(number=6, title="النمط البنيوي Decorator: أغلفة تضيف سلوكاً", available=False),
         dict(number=7, title="نمط State: عندما يغيّر الكائن سلوكه", available=False),

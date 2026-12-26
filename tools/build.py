@@ -245,7 +245,8 @@ def build_mcq(question: dict, snippets: dict) -> dict:
         fail(where, "why_not يجب أن تشرح كل الخيارات الخاطئة")
     verified = False
     if "verify" in question:
-        result = run(question["verify"]["code"], snippets[question["verify"]["prelude"]]["code"])
+        key = question["verify"].get("prelude")
+        result = run(question["verify"]["code"], snippets[key]["code"] if key else "")
         answer = question["options"][question["answer"]].strip("`")
         expected = question["verify"].get("prints", answer)
         if result["stdout"].strip() != expected or result["error"]:
@@ -474,6 +475,8 @@ def main() -> int:
         meta = dict(meta)
         if only and meta["number"] not in only:
             continue
+        if only and not meta["available"]:
+            fail(f"lecture{meta['number']:02d}", "غير متاحة في content/course.py، فلم يُفحص شيء")
         if meta["available"]:
             lecture = build_lecture(meta["number"], all_ids)
             built.append(lecture)
