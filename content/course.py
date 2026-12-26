@@ -1,7 +1,7 @@
 """بيانات المقرر وقائمة المحاضرات الثماني.
 
 عناوين المحاضرات 2-7 منقولة من عناوين الجلسات في بنك الأتمتة الرسمي.
-المحاضرة 8 لا عنوان لها في الملفات المرفقة، لذلك title=None وتظهر برقمها فقط.
+عنوان المحاضرة 8 من غلاف ملفها. لا توجد أسئلة لها في البنك الرسمي، وأسئلتها هنا موسومة «تدريبي».
 
 لإتاحة محاضرة جديدة: أنشئ المجلد content/lectureNN بالملفات نفسها ثم اجعل available=True.
 """
@@ -24,6 +24,6 @@ COURSE = dict(
         dict(number=5, title="الأنماط البنيوية (1): Proxy و Composite", available=True),
         dict(number=6, title="النمط البنيوي Decorator: أغلفة تضيف سلوكاً", available=True),
         dict(number=7, title="نمط State: عندما يغيّر الكائن سلوكه", available=True),
-        dict(number=8, title=None, available=False),
+        dict(number=8, title="المشروع الختامي: FoodExpress", available=True),
     ],
 )
