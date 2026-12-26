@@ -43,7 +43,7 @@ def section(id, title, minutes, topics, goal, *blocks):
 
 
 def step(at, text, prints=()):
-    return dict(at=at.split() if isinstance(at, str) else list(at), text=text, prints=list(prints))
+    return dict(at=at.split() if isinstance(at, str) else list(at), text=text, prints=prints if isinstance(prints, str) else list(prints))
 
 
 def t(name, source_code, gate=False):

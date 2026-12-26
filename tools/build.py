@@ -145,7 +145,10 @@ def build_output(question: dict, snippets: dict) -> dict:
             steps.append(dict(lines=sorted(marks[name] for name in step["at"]), prints=prints,
                               text=fill(step["text"], everything, where)))
         if rules:  # ترتيب الأسطر يختلف بين النسخ، فنرتب الخطوات حسب أول سطر تطبعه
-            steps.sort(key=lambda s: min(s["prints"], default=-1))
+            position = -1  # خطوة بلا أسطر مطبوعة تبقى بعد الخطوة التي سبقتها في المصدر
+            for item in steps:
+                position = item["order"] = min(item["prints"], default=position)
+            steps.sort(key=lambda s: s.pop("order"))
         if sorted(covered) != list(range(len(lines))):
             fail(where, f"الشرح لا يغطي كل أسطر الخرج مرة واحدة: {sorted(covered)} من {len(lines)}")
         variants.append(dict(code=code, expected=expected, steps=steps))
