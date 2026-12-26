@@ -1,28 +1,30 @@
 import { h, icon, rich, callout, plural, NOUN, toast } from '../dom.js';
 import { codeView, outputView } from '../codeview.js';
 import { openPlayground } from '../playground.js';
-import { questionHref, TYPES } from '../data.js';
-import { load, update, lectureState, markSection, setLast } from '../store.js';
-import { lectureName } from './home.js';
+import { questionHref, loadStudy, TYPES } from '../data.js';
+import { load, update, lectureState, markSection, setLast, percentOf } from '../store.js';
+import { lectureName, crumbs, lectureCrumb, meter } from '../ui.js';
 
-export async function study({ lecture, id, navigate }) {
+export async function study({ course, lecture, id, navigate }) {
   const slot = lectureState(load(), lecture.number);
+  const { sections } = lecture;
   if (!id) {
-    const target = lecture.study.find((s) => !slot.study[s.id]?.done) || lecture.study[0];
-    navigate(`#/l/${lecture.number}/study/${target.id}`);
+    const target = sections.find((s) => !slot.study[s.id]?.done) || sections[0];
+    navigate(`#/l/${lecture.number}/study/${target.id}`, true);
     return null;
   }
-  const index = lecture.study.findIndex((s) => s.id === id);
+  const index = sections.findIndex((s) => s.id === id);
   if (index < 0) return undefined;
-  const section = lecture.study[index];
+  const content = await loadStudy(lecture.number);
+  const section = content.study.find((s) => s.id === id);
   const base = `#/l/${lecture.number}/study`;
   setLast(`${base}/${id}`, section.title);
 
-  const previous = lecture.study[index - 1];
-  const next = lecture.study[index + 1];
+  const previous = sections[index - 1];
+  const next = sections[index + 1];
   let done = Boolean(slot.study[id]?.done);
 
-  const tocList = () => h('ol', { class: 'toc-list' }, lecture.study.map((s) => h('li', { class: slot.study[s.id]?.done ? 'done' : '', dataset: { id: s.id } },
+  const tocList = () => h('ol', { class: 'toc-list' }, sections.map((s) => h('li', { class: slot.study[s.id]?.done ? 'done' : '', dataset: { id: s.id } },
     h('a', { href: `${base}/${s.id}`, 'aria-current': s.id === id ? 'page' : null }, s.title))));
   const tocs = [tocList(), tocList()];
 
@@ -39,29 +41,45 @@ export async function study({ lecture, id, navigate }) {
   }
   paintDone();
 
+  // الانتقال إلى محاضرة أخرى دون العودة إلى الرئيسية
+  const switcher = h('select', { class: 'select', 'aria-label': 'انتقل إلى محاضرة', onchange: () => navigate(`#/l/${switcher.value}/study`) },
+    course.open.map((item) => h('option', { value: String(item.number), selected: item.number === lecture.number }, `${lectureName(item.number)}: ${item.title}`)));
+
+  const context = { course, lecture, section, snippets: content.snippets, slot };
   const article = h('article', { class: 'lesson' },
-    h('p', { class: 'crumbs' }, h('a', { href: `#/l/${lecture.number}` }, lectureName(lecture.number)), ` / القسم ${index + 1} من ${lecture.study.length}`),
+    crumbs(lectureCrumb(lecture), `القسم ${index + 1} من ${sections.length}`),
     h('h1', null, section.title),
     h('p', { class: 'goal' }, icon('target'), h('span', null, h('strong', null, 'الهدف: '), rich(section.goal), h('span', { class: 'muted' }, ` نحو ${plural(section.minutes, NOUN.minute)}.`))),
-    section.blocks.map((block, position) => BLOCKS[block.type](block, { lecture, section, position, slot })),
+    section.blocks.map((block, position) => BLOCKS[block.type](block, { ...context, position })),
     h('div', { class: 'lesson-end' }, doneButton,
-      h('div', { class: 'row' },
-        previous && h('a', { class: 'btn ghost', href: `${base}/${previous.id}` }, icon('prev'), previous.title),
-        next ? h('a', { class: 'btn ghost', href: `${base}/${next.id}` }, next.title, icon('next'))
-          : h('a', { class: 'btn ghost', href: `#/l/${lecture.number}/exam` }, 'اختبر نفسك', icon('next')))));
+      h('div', { class: 'lesson-nav' },
+        previous && h('a', { class: 'nav-card', href: `${base}/${previous.id}` }, h('small', null, icon('prev'), 'السابق'), previous.title),
+        next ? h('a', { class: 'nav-card forward', href: `${base}/${next.id}` }, h('small', null, 'التالي', icon('next')), next.title)
+          : h('a', { class: 'nav-card forward', href: `#/l/${lecture.number}/exam` }, h('small', null, 'التالي', icon('next')), 'اختبر نفسك في هذه المحاضرة'))));
 
   return {
     title: section.title,
     el: h('div', { class: 'study-layout' },
-      h('aside', { class: 'toc', 'aria-label': 'أقسام المحاضرة' }, h('h2', null, 'أقسام المحاضرة'), tocs[0]),
+      h('aside', { class: 'toc', 'aria-label': 'أقسام المحاضرة' }, switcher, tocs[0]),
       h('div', { class: 'study-main' },
-        h('details', { class: 'toc-mobile' }, h('summary', null, icon('list'), `أقسام المحاضرة (${index + 1} من ${lecture.study.length})`), tocs[1]),
+        h('details', { class: 'toc-mobile' },
+          h('summary', null, icon('list'), h('span', null, `المحاضرة ${lecture.number}، القسم ${index + 1} من ${sections.length}`)),
+          h('div', { class: 'toc-mobile-body' }, switcherCopy(switcher), tocs[1], h('a', { class: 'btn ghost', href: `#/l/${lecture.number}` }, 'صفحة المحاضرة والتمارين'))),
+        h('div', { class: 'read-progress' }, meter(percentOf(index + 1, sections.length), `القسم ${index + 1} من ${sections.length}`)),
         article)),
   };
 }
 
+function switcherCopy(original) {
+  const copy = original.cloneNode(true);
+  copy.selectedIndex = original.selectedIndex;
+  copy.addEventListener('change', () => { original.value = copy.value; original.dispatchEvent(new Event('change')); });
+  return copy;
+}
+
 const CALLOUT_TITLES = { trap: 'فخ امتحاني', why: 'لماذا؟', note: 'ملاحظة', exam: 'في الامتحان' };
 const isError = (text) => /^\w+(Error|Exception):/m.test(text);
+const plainText = (text) => text.replace(/[`*]/g, '');
 const codeTitle = (block) => (block.prelude ? 'يعمل فوق كود المحاضرة' : 'Python');
 
 const BLOCKS = {
@@ -69,10 +87,11 @@ const BLOCKS = {
   h: (b) => h('h2', null, rich(b.text)),
   list: (b) => h('ul', { class: 'bullets' }, b.items.map((item) => h('li', null, rich(item)))),
   callout: (b) => callout(b.kind, b.title || CALLOUT_TITLES[b.kind], rich(b.text)),
-  table: (b) => h('div', { class: 'table-wrap', tabindex: '0', role: 'region', 'aria-label': b.head.join('، ').replace(/`/g, '') },
-    h('table', null,
+  // الجداول ذات الأعمدة الثلاثة فأكثر تتحول على الهاتف إلى بطاقات، وعنوان العمود يظهر داخل كل خلية
+  table: (b) => h('div', { class: 'table-wrap' },
+    h('table', { class: b.head.length > 2 ? 'stacks' : null },
       h('thead', null, h('tr', null, b.head.map((cell) => h('th', { scope: 'col' }, rich(cell))))),
-      h('tbody', null, b.rows.map((row) => h('tr', null, row.map((cell, i) => h(i ? 'td' : 'th', i ? null : { scope: 'row' }, rich(cell)))))))),
+      h('tbody', null, b.rows.map((row) => h('tr', null, row.map((cell, i) => h(i ? 'td' : 'th', i ? { dataset: { label: plainText(b.head[i]) } } : { scope: 'row' }, h('span', null, rich(cell))))))))),
 
   analogy: (b) => h('section', { class: 'analogy' },
     h('p', { class: 'analogy-kicker' }, 'من الحياة اليومية'),
@@ -104,15 +123,15 @@ const BLOCKS = {
 
   check: (b, ctx) => checkBlock(b, ctx),
 
-  practice: (b, { lecture }) => h('section', { class: 'practice-links' }, h('h3', null, 'تدرّب على هذه الفكرة'),
+  practice: (b, { course }) => h('section', { class: 'practice-links' }, h('h3', null, 'تدرّب على هذه الفكرة'),
     h('ul', null, b.ids.map((qid) => {
-      const question = lecture.byId[qid];
-      return h('li', null, h('a', { href: questionHref(lecture, question) }, icon(TYPES[question.type].icon), h('span', null, question.title), h('small', null, TYPES[question.type].name)));
+      const question = course.byId.get(qid);
+      return h('li', null, h('a', { href: questionHref(question) }, icon(TYPES[question.type].icon), h('span', null, question.title), h('small', null, TYPES[question.type].short)));
     }))),
 };
 
-function tryButton(block, { lecture }) {
-  return h('button', { class: 'btn small ghost', type: 'button', onclick: () => openPlayground({ code: block.code, prelude: block.prelude ? lecture.snippets[block.prelude].code : '' }) }, icon('play'), 'عدّل وجرّب');
+function tryButton(block, { snippets }) {
+  return h('button', { class: 'btn small ghost', type: 'button', onclick: () => openPlayground({ code: block.code, prelude: block.prelude ? snippets[block.prelude].code : '' }) }, icon('play'), 'عدّل وجرّب');
 }
 
 function traceBlock(block) {
@@ -138,7 +157,9 @@ function traceBlock(block) {
     note.replaceChildren(rich(step.text));
     vars.replaceChildren(...step.vars.map(([name, value]) => h('div', null, h('dt', null, name), h('dd', null, value))));
     vars.hidden = step.vars.length === 0;
-    printed.textContent = step.output || '(لم يُطبع شيء بعد)';
+    printed.textContent = step.output || 'لم يُطبع شيء بعد';
+    printed.className = step.output ? '' : 'no-output';
+    printed.dir = step.output ? 'ltr' : 'rtl';
     back.disabled = position === 0;
     forward.replaceChildren(last ? 'من البداية' : 'التالي', icon(last ? 'reset' : 'next'));
   }
@@ -164,7 +185,7 @@ function whatifBlock(block, ctx) {
     block.items.map((item) => {
       const answer = h('div', { hidden: true }, outputView(item.output, { error: isError(item.output) }), h('p', null, rich(item.text)));
       const reveal = h('button', { class: 'btn small primary', type: 'button', onclick: () => { answer.hidden = false; reveal.remove(); } }, 'توقّع أولاً، ثم اكشف الناتج');
-      return h('details', null, h('summary', null, rich(item.change)),
+      return h('details', null, h('summary', null, h('span', null, rich(item.change))),
         h('div', { class: 'whatif-body' }, codeView(item.code, { title: codeTitle(item) }), h('div', { class: 'row' }, reveal, tryButton(item, ctx)), answer));
     }));
 }

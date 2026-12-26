@@ -1,11 +1,11 @@
 import { h, icon, toast } from './dom.js';
-import { loadCourse, loadLecture } from './data.js';
-import { load, onExternalChange, storageProblem } from './store.js';
+import { loadCourse, loadQuestions } from './data.js';
+import { load, update, onExternalChange, storageProblem } from './store.js';
 import { lockRunner } from './runner.js';
 import { submitExam } from './exam-core.js';
 import { home, lectureHub } from './views/home.js';
 import { study } from './views/study.js';
-import { questionList, questionPage } from './views/practice.js';
+import { practiceHub, mistakesPage, questionList, questionPage } from './views/practice.js';
 import { mcqHome, mcqTrain, mcqTest } from './views/mcq.js';
 import { examSetup, examRun, examLock } from './views/exam.js';
 import { examResult } from './views/result.js';
@@ -18,17 +18,20 @@ let renderId = 0;
 // المسار -> الصفحة. إضافة محاضرة لا تحتاج أي مسار جديد.
 const ROUTES = [
   [/^\/?$/, () => home()],
+  [/^\/practice$/, (ctx) => practiceHub(ctx)],
+  [/^\/mistakes$/, (ctx) => mistakesPage(ctx)],
+  [/^\/bank$/, (ctx) => mcqHome(ctx)],
+  [/^\/bank\/train(?:\/([\w-]+))?$/, (ctx, id) => mcqTrain({ ...ctx, id })],
+  [/^\/bank\/wrong$/, (ctx) => mcqTrain({ ...ctx, wrongOnly: true })],
+  [/^\/exams$/, (ctx) => examSetup(ctx)],
   [/^\/progress$/, (ctx) => progress(ctx)],
-  [/^\/result\/(\w+)$/, async (ctx, id) => {
-    const exam = load().exams.find((e) => e.id === id);
-    return exam && examResult({ ...ctx, lecture: await loadLecture(exam.lecture), id });
-  }],
+  [/^\/result\/(\w+)$/, (ctx, id) => examResult({ ...ctx, id })],
   [/^\/l\/(\d+)$/, withLecture((ctx) => lectureHub(ctx))],
   [/^\/l\/(\d+)\/study(?:\/([\w-]+))?$/, withLecture((ctx, id) => study({ ...ctx, id }))],
   [/^\/l\/(\d+)\/(output|write|bugs)$/, withLecture((ctx, path) => questionList({ ...ctx, type: typeOf(path) }))],
   [/^\/l\/(\d+)\/(output|write|bugs)\/([\w-]+)$/, withLecture((ctx, path, id) => questionPage({ ...ctx, type: typeOf(path), id }))],
   [/^\/l\/(\d+)\/mcq$/, withLecture((ctx) => mcqHome(ctx))],
-  [/^\/l\/(\d+)\/mcq\/train$/, withLecture((ctx) => mcqTrain(ctx))],
+  [/^\/l\/(\d+)\/mcq\/train(?:\/([\w-]+))?$/, withLecture((ctx, id) => mcqTrain({ ...ctx, id }))],
   [/^\/l\/(\d+)\/mcq\/wrong$/, withLecture((ctx) => mcqTrain({ ...ctx, wrongOnly: true }))],
   [/^\/l\/(\d+)\/mcq\/test$/, withLecture((ctx) => mcqTest(ctx))],
   [/^\/l\/(\d+)\/exam$/, withLecture((ctx) => examSetup(ctx))],
@@ -36,31 +39,35 @@ const ROUTES = [
 const typeOf = (path) => (path === 'bugs' ? 'bug' : path);
 
 function withLecture(view) {
-  return async (ctx, number, ...rest) => {
-    const lecture = await loadLecture(number);
+  return (ctx, number, ...rest) => {
+    const lecture = ctx.course.lecture(number);
     return lecture ? view({ ...ctx, lecture }, ...rest) : undefined;
   };
 }
 
-function navigate(hash) {
-  if (location.hash === hash) render(); else location.hash = hash;
+// replace: تحويل تلقائي لا يترك أثراً في سجل المتصفح، كي لا يعيد زر الرجوع الطالب إلى التحويل نفسه
+function navigate(hash, replace = false) {
+  if (location.hash === hash) render();
+  else if (replace) { history.replaceState(null, '', hash); render(); } else location.hash = hash;
 }
 
 async function resolve(path, ctx) {
-  const { exam } = load();
+  let { exam } = load();
+  if (exam && exam.items.some((item) => !ctx.course.byId.has(item.id))) {
+    update((state) => { state.exam = null; });
+    toast('تغيّر محتوى المقرر فأُلغي الامتحان الجاري', 'bad');
+    exam = null;
+  }
   if (exam && Date.now() >= exam.endsAt) {
     // انتهى الوقت والصفحة مغلقة: نسلّم ما حُفظ ونعرض النتيجة أياً كانت الصفحة المطلوبة
-    const id = submitExam(await loadLecture(exam.lecture), { auto: true });
+    const id = submitExam(await loadQuestions(exam.items.map((item) => item.id)), { auto: true });
     toast('انتهى وقت الامتحان، وسُلّمت إجاباتك المحفوظة');
-    navigate(`#/result/${id}`);
+    navigate(`#/result/${id}`, true);
     return null;
   }
   lockRunner(Boolean(exam));
-  if (exam) {
-    const lecture = await loadLecture(exam.lecture);
-    return path === '/exam' ? examRun({ ...ctx, lecture }) : examLock({ ...ctx, lecture });
-  }
-  if (path === '/exam') { navigate(`#/l/${currentLecture(path)}/exam`); return null; }
+  if (exam) return path === '/exam' ? examRun(ctx) : examLock(ctx);
+  if (path === '/exam') { navigate('#/exams', true); return null; }
   for (const [pattern, view] of ROUTES) {
     const match = pattern.exec(path);
     if (match) return view(ctx, ...match.slice(1));
@@ -68,45 +75,70 @@ async function resolve(path, ctx) {
   return undefined;
 }
 
+// ---------------------------------------------------------------- موضع التمرير
+// الرجوع من سؤال إلى القائمة يعيد الطالب إلى مكانه فيها. الصفحات الجديدة تبدأ من الأعلى.
+history.scrollRestoration = 'manual';
+const scrolls = new Map();
+let entryKey = null;
+function trackEntry() {
+  if (entryKey) scrolls.set(entryKey, window.scrollY);
+  const known = history.state?.key;
+  entryKey = known || `${Date.now()}-${Math.random()}`;
+  if (!known) history.replaceState({ key: entryKey }, '');
+  return known ? scrolls.get(known) ?? history.state.y ?? 0 : 0;
+}
+window.addEventListener('pagehide', () => history.replaceState({ key: entryKey, y: window.scrollY }, ''));
+
 async function render() {
   renderId += 1;
   const id = renderId;
-  const path = decodeURIComponent(location.hash.slice(1)) || '/';
+  const path = safeDecode(location.hash.slice(1)) || '/';
+  const scrollTo = trackEntry();
   // التنظيف أولاً: يحفظ المسودات قبل أن تقرأ الصفحة الجديدة التخزين
   cleanup?.();
   cleanup = null;
   let page;
+  const waiting = setTimeout(() => document.body.classList.add('loading'), 150);
   try {
-    page = await resolve(path, { navigate, rerender: render });
+    const course = await loadCourse();
+    page = await resolve(path, { course, current: currentLecture(path), navigate, rerender: render });
   } catch (error) {
     console.error(error);
     page = { title: 'تعذر التحميل', el: h('section', { class: 'lock' }, h('h1', null, 'تعذر تحميل المحتوى'), h('p', null, 'تحقق من الاتصال ثم أعد المحاولة. تقدمك محفوظ.'), h('button', { class: 'btn primary', type: 'button', onclick: render }, icon('reset'), 'أعد المحاولة')) };
   }
+  clearTimeout(waiting);
   if (id !== renderId) { page?.cleanup?.(); return; }   // انتقل المستخدم أثناء التحميل
   if (page === null) return;
   const found = Boolean(page);
   page ||= { title: 'صفحة غير موجودة', el: h('section', { class: 'lock' }, h('h1', null, 'هذه الصفحة غير موجودة'), h('p', null, 'ربما تغيّر الرابط، أو أن المحاضرة غير متاحة بعد.'), h('a', { class: 'btn primary', href: '#/' }, icon('home'), 'الصفحة الرئيسية')) };
   cleanup = page.cleanup;
   document.title = path === '/' ? 'SE3 Exam Lab' : `${page.title} | SE3 Exam Lab`;
+  document.body.classList.remove('loading');
   document.body.classList.toggle('in-exam', Boolean(load().exam));
+  document.body.classList.toggle('focus-mode', Boolean(page.focus));      // الشريط السفلي يصبح للسؤال السابق والتالي
   page.el.classList.add('page');
   main.replaceChildren(page.el);
   paintNav(found ? path : '');              // رابط خاطئ لا يغيّر وجهة أزرار التنقل
-  if (id > 1) { window.scrollTo(0, 0); main.focus({ preventScroll: true }); }
+  window.scrollTo(0, scrollTo);
+  if (id > 1) main.focus({ preventScroll: true });
+}
+
+function safeDecode(text) {
+  try { return decodeURIComponent(text); } catch { return 'broken'; }
 }
 
 // ---------------------------------------------------------------- الترويسة والتنقل
 const NAV = [
-  [() => '#/', 'المقرر', 'home', (p) => p === '/'],
+  [() => '#/', 'الرئيسية', 'home', (p) => p === '/' || /^\/l\/\d+$/.test(p)],
   [(n) => `#/l/${n}/study`, 'الدراسة', 'book', (p) => /\/study/.test(p)],
-  [(n) => `#/l/${n}`, 'التدريب', 'pencil', (p) => /^\/l\/\d+(\/(output|write|bugs|mcq).*)?$/.test(p)],
-  [(n) => `#/l/${n}/exam`, 'الامتحان', 'exam', (p) => /exam|result/.test(p)],
+  [() => '#/practice', 'التدريب', 'pencil', (p) => /^\/(practice|mistakes|bank)/.test(p) || /^\/l\/\d+\/(output|write|bugs|mcq)/.test(p)],
+  [() => '#/exams', 'الامتحان', 'exam', (p) => /exam|result/.test(p)],
   [() => '#/progress', 'تقدمي', 'chart', (p) => p === '/progress'],
 ];
 
-// روابط الترويسة تتبع المحاضرة المفتوحة، أو آخر محاضرة زارها الطالب.
+// رابط الدراسة يتبع المحاضرة المفتوحة، أو آخر محاضرة زارها الطالب.
 function currentLecture(path) {
-  const inPath = /^\/l\/(\d+)/.exec(path) || /^#\/l\/(\d+)/.exec(load().last?.hash || '');
+  const inPath = /^\/l\/([1-8])(?:\/|$)/.exec(path) || /^#\/l\/([1-8])(?:\/|$)/.exec(load().last?.hash || '');
   return inPath ? inPath[1] : '1';
 }
 
@@ -152,6 +184,10 @@ buildChrome();
 // رابط التجاوز لا يمكنه تغيير العنوان لأن الموجّه يعتمد عليه
 document.querySelector('.skip').addEventListener('click', (event) => { event.preventDefault(); main.focus(); });
 window.addEventListener('hashchange', render);
+// لوحة مفاتيح الهاتف تأكل نصف الشاشة: نخفي الشريط السفلي أثناء الكتابة
+const isTyping = (el) => el?.matches?.('textarea, input[type="number"]');
+document.addEventListener('focusin', (event) => document.body.classList.toggle('typing', Boolean(isTyping(event.target))));
+document.addEventListener('focusout', () => document.body.classList.remove('typing'));
 onExternalChange((state) => {
   // بدأ امتحان أو انتهى في تبويب آخر: نطبّق القفل هنا أيضاً
   if (Boolean(state.exam) !== document.body.classList.contains('in-exam')) render();
@@ -163,4 +199,3 @@ document.addEventListener('visibilitychange', () => {
 await render();
 loadFonts();
 if (storageProblem.message) toast(storageProblem.message, 'bad');
-loadCourse().catch(() => {});

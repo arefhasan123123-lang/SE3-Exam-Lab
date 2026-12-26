@@ -1,35 +1,43 @@
 import { h, icon, rich, plural, NOUN } from '../dom.js';
 import { codeView } from '../codeview.js';
-import { loadCourse, loadLecture } from '../data.js';
-import { load, lectureStats, lectureState } from '../store.js';
-
-const ORDINALS = ['', 'الأولى', 'الثانية', 'الثالثة', 'الرابعة', 'الخامسة', 'السادسة', 'السابعة', 'الثامنة'];
-export const lectureName = (number) => `المحاضرة ${ORDINALS[number] || number}`;
+import { loadCourse, TYPES, TYPE_ORDER } from '../data.js';
+import { load, lectureStats, lectureState, courseStats, suggestions, percentOf } from '../store.js';
+import { lectureName, meter, crumbs, linkRow } from '../ui.js';
 
 export async function home() {
   const course = await loadCourse();
   const state = load();
-  const available = course.lectures.filter((l) => l.available);
-  const lectures = Object.fromEntries(await Promise.all(available.map(async (meta) => [meta.number, await loadLecture(meta.number)])));
-
+  const stats = courseStats(state, course);
+  const returning = Boolean(state.last);
   return {
-    title: 'المقرر',
+    title: 'الرئيسية',
     el: h('div', { class: 'home' },
-      h('section', { class: 'hero' },
+      h('section', { class: `hero${returning ? ' returning' : ''}` },
         h('div', { class: 'hero-text' },
           h('h1', null, 'تدرّب على الورقة قبل أن تصل إليك'),
-          h('p', { class: 'lead' }, `${course.title}، ${course.audience}. شرح مبني على محاضرتك، وأسئلة من الأنواع الأربعة التي حددها الدكتور للامتحان العملي.`),
-          h('div', { class: 'row' }, resumeButton(state), h('a', { class: 'btn ghost', href: `#/l/${available[0].number}/exam` }, icon('exam'), 'جرّب امتحاناً'))),
-        teaser(course.teaser)),
+          h('p', { class: 'lead' }, returning
+            ? `أنجزت ${stats.percent}% من المقرر: ${stats.read} من ${stats.sections} قسماً، و ${stats.solved + stats.selfOnly} من ${stats.total} تمريناً.`
+            : `${course.title}، ${course.audience}. ثماني محاضرات، ومئة سؤال من بنك الدكتور، وتمارين كود بأنواع الامتحان العملي.`),
+          returning && meter(stats.percent, `تقدم المقرر ${stats.percent}%`),
+          h('div', { class: 'row stretch' },
+            returning
+              ? h('a', { class: 'btn primary', href: state.last.hash }, icon('play'), h('span', { class: 'clip' }, `تابع: ${state.last.label}`))
+              : h('a', { class: 'btn primary', href: '#/l/1' }, icon('book'), 'ابدأ المحاضرة الأولى'),
+            h('a', { class: 'btn ghost', href: '#/exams' }, icon('exam'), 'أنشئ امتحاناً'))),
+        returning ? nextSteps(state, course) : teaser(course.teaser)),
       h('section', { 'aria-labelledby': 'lectures-title' },
-        h('h2', { id: 'lectures-title' }, 'محاضرات المقرر'),
-        h('ol', { class: 'lecture-grid' }, course.lectures.map((meta) => lectureCard(meta, lectures[meta.number], state))))),
+        h('h2', { id: 'lectures-title' }, 'المحاضرات'),
+        h('ol', { class: 'lecture-grid' }, stats.lectures.map((item) => lectureCard(item))))),
   };
 }
 
-function resumeButton(state) {
-  if (!state.last) return h('a', { class: 'btn primary', href: '#/l/1' }, icon('book'), 'ابدأ المحاضرة الأولى');
-  return h('a', { class: 'btn primary', href: state.last.hash }, icon('play'), `تابع: ${state.last.label}`);
+export function suggestionList(state, course) {
+  return suggestions(state, course, (n) => plural(n, NOUN.question)).map((item) => linkRow({ href: item.href, name: item.icon, title: item.title, note: item.why }));
+}
+
+function nextSteps(state, course) {
+  const rows = suggestionList(state, course);
+  return h('section', { class: 'next-steps' }, h('h2', null, 'ماذا تراجع الآن؟'), rows.length ? rows : h('p', { class: 'muted' }, 'أكمل قسماً أو حل تمريناً، وستظهر هنا اقتراحات مبنية على نتائجك.'));
 }
 
 function teaser(data) {
@@ -44,75 +52,66 @@ function teaser(data) {
     },
   }, option));
   return h('div', { class: 'teaser' },
-    h('h2', { class: 'teaser-title' }, data.question),
+    h('h2', null, data.question),
     codeView(data.code, { copy: false }),
     h('div', { class: 'teaser-options' }, buttons),
     reply);
 }
 
-function lectureCard(meta, lecture, state) {
-  const name = lectureName(meta.number);
-  if (!meta.available) {
-    return h('li', { class: 'lecture-card soon' },
-      h('div', { class: 'lecture-number', 'aria-hidden': 'true' }, String(meta.number)),
-      h('div', { class: 'lecture-main' }, h('h3', null, name), meta.title && h('p', null, meta.title)),
-      h('span', { class: 'chip' }, icon('lock'), 'قريباً'));
-  }
-  const stats = lectureStats(state, lecture);
-  const share = Math.round((stats.read / stats.sections) * 100);
-  return h('li', { class: 'lecture-card open' },
-    h('div', { class: 'lecture-number', 'aria-hidden': 'true' }, String(meta.number)),
-    h('div', { class: 'lecture-main' },
-      h('h3', null, h('a', { href: `#/l/${meta.number}` }, `${name}: ${meta.title}`)),
-      h('p', null, meta.summary),
-      h('div', { class: 'meter-row' },
-        meter(share, `تقدم الدراسة ${share}%`),
-        h('span', null, `الدراسة ${stats.read} من ${stats.sections}`),
-        h('span', null, `التمارين ${stats.solved} من ${stats.total}`))),
-    h('a', { class: 'btn primary', href: `#/l/${meta.number}`, 'aria-label': `افتح ${name}` }, 'افتح', icon('next')));
+function lectureCard({ lecture, stats }) {
+  const name = lectureName(lecture.number);
+  return h('li', null, h('a', { class: 'lecture-card', href: `#/l/${lecture.number}` },
+    h('span', { class: 'lecture-number', 'aria-hidden': 'true' }, String(lecture.number)),
+    h('span', { class: 'lecture-main' },
+      h('span', { class: 'sr' }, `${name}: `),
+      h('strong', null, lecture.title),
+      h('span', { class: 'lecture-summary' }, lecture.summary),
+      h('span', { class: 'meter-row' }, meter(stats.percent, `أنجزت ${stats.percent}% من ${name}`), h('span', { 'aria-hidden': 'true' }, `${stats.percent}%`)))));
 }
 
-export function meter(percent, label, tone = '') {
-  return h('div', { class: `meter ${tone}`, role: 'img', 'aria-label': label }, h('span', { style: `inline-size:${percent}%` }));
-}
-
-export async function lectureHub({ lecture }) {
+export async function lectureHub({ course, lecture }) {
   const state = load();
   const stats = lectureStats(state, lecture);
   const slot = lectureState(state, lecture.number);
-  const nextSection = lecture.study.find((s) => !slot.study[s.id]?.done) || lecture.study[0];
+  const nextSection = lecture.sections.find((s) => !slot.study[s.id]?.done) || lecture.sections[0];
   const base = `#/l/${lecture.number}`;
-  const share = Math.round((stats.read / stats.sections) * 100);
-  const minutes = lecture.study.reduce((sum, s) => sum + s.minutes, 0);
-  const tile = (type, title, text, path, name) => {
-    const t = stats.byType[type];
-    return h('a', { class: 'hub-tile', href: `${base}/${path}` },
-      h('span', { class: 'hub-icon' }, icon(name)),
-      h('h3', null, title), h('p', null, text),
-      h('span', { class: 'hub-count' }, `${t.done} من ${t.total}`, t.self ? ` (و ${t.self} بمراجعة ذاتية)` : ''),
-      meter(Math.round((t.done / t.total) * 100), `${t.done} من ${t.total}`));
-  };
+  const minutes = lecture.sections.reduce((sum, s) => sum + s.minutes, 0);
+  const official = lecture.mcq.some((q) => q.official);
+  const previous = course.lecture(lecture.number - 1);
+  const next = course.lecture(lecture.number + 1);
   return {
     title: lectureName(lecture.number),
-    el: h('div', null,
-      h('p', { class: 'crumbs' }, h('a', { href: '#/' }, 'المقرر'), ` / ${lectureName(lecture.number)}`),
+    el: h('div', { class: 'hub' },
+      crumbs(['الرئيسية', '#/'], lectureName(lecture.number)),
       h('h1', null, lecture.title),
       h('p', { class: 'lead' }, lecture.summary),
-      h('section', { class: 'hub-study' },
-        h('div', { class: 'hub-study-main' },
+      h('div', { class: 'hub-columns' },
+        h('section', { class: 'panel hub-study' },
           h('h2', null, 'الدراسة'),
-          h('p', null, `${plural(stats.sections, NOUN.section)}، نحو ${plural(minutes, NOUN.minute)}. أتممت ${stats.read} من ${stats.sections}.`),
-          meter(share, `تقدم الدراسة ${share}%`),
-          h('a', { class: 'btn primary', href: `${base}/study/${nextSection.id}` }, icon('book'), stats.read ? `تابع: ${nextSection.title}` : 'ابدأ الدراسة')),
-        h('ol', { class: 'hub-sections' }, lecture.study.map((s) => h('li', { class: slot.study[s.id]?.done ? 'done' : '' }, h('a', { href: `${base}/study/${s.id}` }, s.title))))),
-      h('h2', null, 'التدريب حسب نوع السؤال'),
-      h('div', { class: 'hub-grid' },
-        tile('output', 'استنتاج الخرج', 'اقرأ الكود واكتب ما يطبعه، ثم قارن سطراً بسطر.', 'output', 'terminal'),
-        tile('write', 'كتابة وتعديل الأكواد', 'أضف دالة أو عدّل سلوكاً، والاختبارات تحكم على النتيجة.', 'write', 'pencil'),
-        tile('bug', 'تصحيح الأخطاء', 'حدد السطر الخاطئ ثم أصلح الكود.', 'bugs', 'bug'),
-        tile('mcq', 'الأتمتة', 'أسئلة الدكتور العشرة كما وردت في البنك الرسمي.', 'mcq', 'list')),
-      h('section', { class: 'hub-exam' },
-        h('div', null, h('h2', null, 'محاكاة الامتحان الورقي'), h('p', null, 'مؤقت، وعلامات موزعة، ودون تشغيل كود أو حلول حتى التسليم.')),
-        h('a', { class: 'btn primary', href: `${base}/exam` }, icon('exam'), 'أنشئ امتحاناً'))),
+          h('p', { class: 'muted' }, `${plural(stats.sections, NOUN.section)}، نحو ${plural(minutes, NOUN.minute)}. أتممت ${stats.read} من ${stats.sections}.`),
+          meter(percentOf(stats.read, stats.sections), `أتممت ${stats.read} من ${stats.sections} أقسام`),
+          h('a', { class: 'btn primary block', href: `${base}/study/${nextSection.id}` }, icon('book'), h('span', { class: 'clip' }, stats.read ? `تابع: ${nextSection.title}` : 'ابدأ الدراسة')),
+          h('ol', { class: 'toc-list' }, lecture.sections.map((s) => h('li', { class: slot.study[s.id]?.done ? 'done' : '' }, h('a', { href: `${base}/study/${s.id}` }, s.title))))),
+        h('div', null,
+          h('section', { class: 'hub-practice' }, h('h2', null, 'التدريب'),
+            typeRows(lecture, stats),
+            !official && h('p', { class: 'note' }, 'لا يحوي بنك الدكتور أسئلة عن هذه المحاضرة. أسئلة الأتمتة فيها تدريبية من إعداد المنصة.')),
+          h('section', { class: 'hub-exam' },
+            h('h2', null, 'امتحان عن هذه المحاضرة'), h('p', null, 'مؤقت وعلامات، ودون تشغيل كود أو حلول حتى التسليم.'),
+            h('a', { class: 'btn primary block', href: `${base}/exam` }, icon('exam'), 'أنشئ امتحاناً')))),
+      h('nav', { class: 'pager', 'aria-label': 'المحاضرات المجاورة' },
+        previous ? h('a', { class: 'btn ghost', href: `#/l/${previous.number}` }, icon('prev'), `المحاضرة ${previous.number}`) : h('span'),
+        next ? h('a', { class: 'btn ghost', href: `#/l/${next.number}` }, `المحاضرة ${next.number}`, icon('next')) : h('span'))),
   };
+}
+
+export function typeRows(lecture, stats) {
+  return h('div', { class: 'link-rows' }, TYPE_ORDER.map((type) => {
+    const t = stats.byType[type];
+    return linkRow({
+      href: `#/l/${lecture.number}/${TYPES[type].path}`, name: TYPES[type].icon, title: TYPES[type].name,
+      note: t.self ? `${TYPES[type].about}. منها ${t.self} بمراجعة ذاتية` : TYPES[type].about,
+      value: `${t.done + t.self}/${t.total}`, percent: percentOf(t.done + t.self, t.total),
+    });
+  }));
 }

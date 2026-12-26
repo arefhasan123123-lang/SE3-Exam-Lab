@@ -1,62 +1,97 @@
 // منطق الامتحان دون واجهة: التوليد، التسليم، التصحيح، التحليل.
 
-import { TYPES } from './data.js';
+import { TYPES, TYPE_ORDER, preludeCode } from './data.js';
 import { load, update, recordAttempt } from './store.js';
 import { gradeOutput, gradeLocation, scoreTests, sameCode, roundMark, BUG_LOCATION_SHARE } from './grade.js';
 import { gradeCode } from './runner.js';
 
-export const PRESETS = {
+// أنواع جاهزة. «مخصص» يبدأ من آخر اختيار ويترك الأعداد للطالب.
+export const KINDS = {
   full: { name: 'كامل', minutes: 90, counts: { output: 4, write: 2, bug: 3, mcq: 10 } },
   quick: { name: 'سريع', minutes: 30, counts: { output: 2, write: 1, bug: 1, mcq: 5 } },
+  code: { name: 'أكواد فقط', minutes: 75, counts: { output: 4, write: 2, bug: 3, mcq: 0 } },
+  mcq: { name: 'أتمتة فقط', minutes: 25, counts: { output: 0, write: 0, bug: 0, mcq: 20 } },
 };
 export const DEFAULT_MARKS = { output: 8, write: 14, bug: 10, mcq: 1 };
-export const TYPE_ORDER = ['output', 'write', 'bug', 'mcq'];
+const MINUTES_EACH = { output: 5, write: 12, bug: 7, mcq: 1.2 };
+const CAP = { output: 20, write: 12, bug: 20, mcq: 100 };
+
+export const suggestMinutes = (counts) => Math.min(240, Math.max(5, Math.ceil(TYPE_ORDER.reduce((sum, type) => sum + counts[type] * MINUTES_EACH[type], 0) / 5) * 5));
+
+// الأسئلة المتاحة لنوع ضمن المحاضرات المختارة.
+// الأتمتة رسمية دائماً. المحاضرة 8 لا أسئلة رسمية لها، فتُستخدم أسئلتها التدريبية عند اختيارها وحدها فقط.
+export function poolOf(course, lectures, type) {
+  const all = lectures.flatMap((number) => course.lecture(number)[TYPES[type].key]);
+  if (type !== 'mcq') return all;
+  const official = all.filter((question) => question.official);
+  return official.length ? official : all;
+}
+export const limitOf = (course, lectures, type) => Math.min(CAP[type], poolOf(course, lectures, type).length);
 
 const pickRandom = (list) => list[Math.floor(Math.random() * list.length)];
+const LEVEL_SHARE = { 1: 0.3, 2: 0.45, 3: 0.25 };
 
-// يفضّل: أسئلة لم تظهر حديثاً، ومواضيع لم تُغطَّ بعد، ثم العشوائية.
-function choose(pool, count, recent, covered) {
+// يوازن بين المحاضرات والمستويات والمواضيع، ويتجنب ما ظهر حديثاً، ثم العشوائية.
+// كل سؤال يُسحب من المجموعة عند اختياره، فلا يتكرر داخل الامتحان.
+function choose(pool, count, { recent, covered, perLecture }) {
   const rest = [...pool];
   const chosen = [];
+  const levels = { 1: 0, 2: 0, 3: 0 };
+  const inType = new Map();
   while (chosen.length < count && rest.length) {
     let best = 0;
     let bestScore = -Infinity;
     rest.forEach((question, i) => {
-      const fresh = question.topics.filter((t) => !covered.has(t)).length;
-      const score = Math.random() * 2 + Math.min(fresh, 2) - (recent.get(question.id) || 0) * 3;
+      const freshTopics = question.topics.filter((topic) => !covered.has(`${question.lecture}:${topic}`)).length;
+      const levelGap = question.level ? Math.max(-1.5, Math.min(1.5, LEVEL_SHARE[question.level] * count - levels[question.level])) : 0;
+      const score = Math.random() * 2 + Math.min(freshTopics, 2) + levelGap * 1.4
+        - (recent.get(question.id) || 0) * 3
+        - (inType.get(question.lecture) || 0) * 4
+        - (perLecture.get(question.lecture) || 0) * 0.8;
       if (score > bestScore) { bestScore = score; best = i; }
     });
     const [question] = rest.splice(best, 1);
-    question.topics.forEach((t) => covered.add(t));
+    question.topics.forEach((topic) => covered.add(`${question.lecture}:${topic}`));
+    if (question.level) levels[question.level] += 1;
+    inType.set(question.lecture, (inType.get(question.lecture) || 0) + 1);
+    perLecture.set(question.lecture, (perLecture.get(question.lecture) || 0) + 1);
     chosen.push(question);
   }
   return chosen;
 }
 
-export function generateExam(lecture, { counts, marks, minutes }) {
-  const history = load().exams.filter((e) => e.lecture === lecture.number).slice(-8);
+// التوليد يعتمد على الفهرس الخفيف وحده، فلا يحتاج تحميل بنوك الأسئلة.
+export function generateExam(course, { kind, lectures, counts, marks, minutes }) {
+  const history = load().exams.slice(-8);
   const recent = new Map();
   const usedVariants = new Map();
   history.forEach((exam, i) => exam.items.forEach((item) => {
     recent.set(item.id, (recent.get(item.id) || 0) + (i + 1) / history.length);
     if (item.type === 'output') usedVariants.set(item.id, item.variant);
   }));
-  const covered = new Set();
+  const context = { recent, covered: new Set(), perLecture: new Map() };
   const items = TYPE_ORDER.flatMap((type) => {
-    const picked = choose(lecture[TYPES[type].key], counts[type], recent, covered);
-    if (type === 'mcq') picked.sort((a, b) => a.number - b.number);
-    else picked.sort((a, b) => a.level - b.level);
+    const picked = choose(poolOf(course, lectures, type), counts[type], context);
+    picked.sort((a, b) => (type === 'mcq' ? a.lecture - b.lecture || a.position - b.position : a.level - b.level));
     return picked.map((question) => {
       const item = { type, id: question.id, max: marks[type] };
       if (type === 'output') {
-        const others = question.variants.map((_, i) => i).filter((i) => i !== usedVariants.get(question.id));
+        const others = Array.from({ length: question.variants || 1 }, (_, i) => i).filter((i) => i !== usedVariants.get(question.id));
         item.variant = pickRandom(others.length ? others : [0]);
       }
       return item;
     });
   });
   const now = Date.now();
-  return { id: `e${now.toString(36)}`, lecture: lecture.number, startedAt: now, endsAt: now + minutes * 60000, minutes, items, answers: {}, flags: [], current: 0 };
+  return { id: `e${now.toString(36)}`, kind, lectures, lecture: lectures.length === 1 ? lectures[0] : null, startedAt: now, endsAt: now + minutes * 60000, minutes, items, answers: {}, flags: [], current: 0 };
+}
+
+// امتحانات النسخة الأولى تحمل lecture فقط، دون kind أو lectures
+export const examLectures = (exam) => exam.lectures || (exam.lecture ? [exam.lecture] : []);
+export function examTitle(exam, total) {
+  const lectures = examLectures(exam);
+  const scope = lectures.length === 1 ? `المحاضرة ${lectures[0]}` : lectures.length === total ? 'كل المحاضرات' : `المحاضرات ${lectures.join('، ')}`;
+  return `${exam.kind && KINDS[exam.kind] ? `امتحان ${KINDS[exam.kind].name}` : exam.kind === 'bank' ? 'اختبار البنك' : exam.kind ? 'امتحان مخصص' : 'امتحان'}، ${scope}`;
 }
 
 export const isAnswered = (item, answer, question) => {
@@ -68,11 +103,12 @@ export const isAnswered = (item, answer, question) => {
 };
 
 // يحوّل الامتحان الجاري إلى نتيجة. يُصحَّح الخرج والأتمتة فوراً، والكود لاحقاً عبر gradePending.
-export function submitExam(lecture, { auto = false } = {}) {
+// questions: Map من المعرّف إلى السؤال الكامل.
+export function submitExam(questions, { auto = false } = {}) {
   const exam = load().exam;
   if (!exam) return null;
   const items = exam.items.map((item, i) => {
-    const question = lecture.byId[item.id];
+    const question = questions.get(item.id);
     const answer = exam.answers[i] || {};
     const base = { ...item, answer };
     if (item.type === 'output') {
@@ -84,21 +120,22 @@ export function submitExam(lecture, { auto = false } = {}) {
     return { ...base, status: 'pending', score: null };
   });
   const submittedAt = Math.min(Date.now(), exam.endsAt);
-  const result = { id: exam.id, lecture: exam.lecture, startedAt: exam.startedAt, submittedAt, minutes: exam.minutes, auto, items, final: null };
+  const { id, kind, lecture, lectures, startedAt, minutes } = exam;
+  const result = { id, kind, lecture, lectures, startedAt, submittedAt, minutes, auto, items, final: null };
   const stored = update((state) => {
-    if (!state.exam || state.exam.id !== exam.id) return false;   // سُلّم من تبويب آخر
+    if (!state.exam || state.exam.id !== id) return false;   // سُلّم من تبويب آخر
     state.exam = null;
     state.exams.push(result);
     return true;
   });
-  if (!stored) return exam.id;
-  items.forEach((item) => { if (item.status === 'auto') log(lecture, item); });
-  finalize(exam.id);
-  return exam.id;
+  if (!stored) return id;
+  items.forEach((item) => { if (item.status === 'auto') log(questions, item); });
+  finalize(id);
+  return id;
 }
 
-function log(lecture, item) {
-  recordAttempt({ lecture: lecture.number, question: lecture.byId[item.id], ok: item.score === item.max, src: 'exam', self: item.status === 'self', score: [item.score, item.max] });
+function log(questions, item) {
+  recordAttempt({ question: questions.get(item.id), ok: item.score === item.max, src: 'exam', self: item.status === 'self', score: [item.score, item.max] });
 }
 
 export const findExam = (id) => load().exams.find((e) => e.id === id);
@@ -127,19 +164,19 @@ export function totals(exam) {
 }
 
 // تصحيح أسئلة الكود بتشغيل الاختبارات فعلياً. تعيد false إذا تعذر تشغيل Python.
-export async function gradePending(lecture, examId, onProgress) {
+export async function gradePending(questions, examId, onProgress) {
   const count = findExam(examId).items.length;
   for (let index = 0; index < count; index += 1) {
     const item = findExam(examId)?.items[index];
     if (!item || item.status !== 'pending') continue;
-    const question = lecture.byId[item.id];
+    const question = questions.get(item.id);
     const isBug = item.type === 'bug';
     const located = isBug && gradeLocation(item.answer.lines || [], question);
     const starter = isBug ? question.buggy : question.starter;
     let fraction = 0;
     let detail = { located };
     if (item.answer.code !== undefined && !sameCode(item.answer.code, starter)) {
-      const outcome = await gradeCode(item.answer.code, question, lecture.preludeOf(question));
+      const outcome = await gradeCode(item.answer.code, question, preludeCode(question));
       if (outcome.status === 'unavailable') return false;
       if (outcome.status === 'ok') {
         fraction = scoreTests(question.tests, outcome.data.results).fraction;
@@ -150,28 +187,42 @@ export async function gradePending(lecture, examId, onProgress) {
     const share = isBug ? (located ? BUG_LOCATION_SHARE : 0) + (1 - BUG_LOCATION_SHARE) * fraction : fraction;
     const patch = { status: 'auto', score: roundMark(share * item.max), detail };
     setItem(examId, index, patch);
-    log(lecture, { ...item, ...patch });
+    log(questions, { ...item, ...patch });
     onProgress?.(index);
   }
   finalize(examId);
   return true;
 }
 
-export function selfGrade(lecture, examId, index, met, count) {
+export function selfGrade(questions, examId, index, met, count) {
   const item = findExam(examId).items[index];
   if (item.status !== 'pending') return;
   const patch = { status: 'self', score: roundMark((met / count) * item.max), detail: { met, count } };
   setItem(examId, index, patch);
-  log(lecture, { ...item, ...patch });
+  log(questions, { ...item, ...patch });
   finalize(examId);
 }
 
-export function topicBreakdown(lecture, exam) {
-  const byTopic = {};
-  exam.items.filter((i) => i.status !== 'pending').forEach((item) => lecture.byId[item.id].topics.forEach((key) => {
-    const slot = (byTopic[key] ||= { key, ...lecture.topics[key], score: 0, max: 0 });
-    slot.score += item.score;
-    slot.max += item.max;
-  }));
-  return Object.values(byTopic).map((t) => ({ ...t, rate: t.score / t.max })).sort((a, b) => a.rate - b.rate);
+export function topicBreakdown(course, exam) {
+  const byTopic = new Map();
+  for (const item of exam.items) {
+    const question = course.byId.get(item.id);
+    if (item.status === 'pending' || !question) continue;
+    const lecture = course.lecture(question.lecture);
+    for (const key of question.topics) {
+      const name = `${lecture.number}:${key}`;
+      if (!byTopic.has(name)) byTopic.set(name, { ...lecture.topics[key], lecture: lecture.number, score: 0, max: 0 });
+      const slot = byTopic.get(name);
+      slot.score += item.score;
+      slot.max += item.max;
+    }
+  }
+  return [...byTopic.values()].map((topic) => ({ ...topic, rate: topic.score / topic.max })).sort((a, b) => a.rate - b.rate);
+}
+
+export function typeBreakdown(exam) {
+  return TYPE_ORDER.map((type) => {
+    const items = exam.items.filter((item) => item.type === type && item.status !== 'pending');
+    return { type, count: items.length, score: items.reduce((sum, item) => sum + item.score, 0), max: items.reduce((sum, item) => sum + item.max, 0) };
+  }).filter((row) => row.count);
 }

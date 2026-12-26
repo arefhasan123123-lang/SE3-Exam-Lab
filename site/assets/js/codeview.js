@@ -40,14 +40,14 @@ export function codeView(code, { title, lines = [], kind = 'focus', copy = true,
 export function outputView(text, { title = 'الناتج', error = false } = {}) {
   return h('div', { class: `output${error ? ' error' : ''}` },
     h('div', { class: 'output-title' }, title),
-    h('pre', { dir: 'ltr', tabindex: '0' }, text === '' ? '(لا يوجد خرج)' : text));
+    text === '' ? h('pre', { class: 'no-output', dir: 'rtl' }, 'لا يوجد خرج') : h('pre', { dir: 'ltr', tabindex: '0' }, text));
 }
 
-export function preludeView(lecture, question, open = false) {
-  if (!question.prelude) return null;
-  const snippet = lecture.snippets[question.prelude];
+export function preludeView(question, open = false) {
+  const { snippet } = question;
+  if (!snippet) return null;
   const details = h('details', { class: 'prelude', open },
-    h('summary', null, icon('book'), h('span', null, `معطى مع السؤال: ${snippet.title}`)));
+    h('summary', null, icon('book'), h('span', null, h('strong', null, 'كود معطى مع السؤال'), h('small', null, snippet.title))));
   // يُبنى الكود عند الفتح فقط لأن بعضه طويل
   const fill = () => { if (details.open && details.children.length === 1) details.append(codeView(snippet.code, { copy: true })); };
   details.addEventListener('toggle', fill);

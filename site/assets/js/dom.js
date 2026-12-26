@@ -65,6 +65,7 @@ const ICONS = {
   download: '<path d="M12 4v11M7.500 11l4.500 4.500L16.500 11M5 20h14"/>',
   upload: '<path d="M12 16V5M7.500 9 12 4.500 16.500 9M5 20h14"/>',
   person: '<circle cx="12" cy="8" r="4"/><path d="M4.500 20c1-4 4-6 7.500-6s6.500 2 7.500 6"/>',
+  grid: '<rect x="4" y="4" width="6" height="6" rx="1.500"/><rect x="14" y="4" width="6" height="6" rx="1.500"/><rect x="4" y="14" width="6" height="6" rx="1.500"/><rect x="14" y="14" width="6" height="6" rx="1.500"/>',
   gear: '<path d="M5 7h9M18 7h1M5 17h1M10 17h9"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
 };
 
@@ -95,6 +96,19 @@ export function confirmDialog({ title, body, confirm, cancel = 'رجوع', dange
   });
 }
 
+// لوح ينزلق من أسفل الشاشة على الهاتف، ونافذة في الوسط على الشاشات الأوسع.
+// build تستقبل دالة الإغلاق وتعيد المحتوى.
+export function openSheet(title, build) {
+  const dialog = h('dialog', { class: 'dialog sheet', 'aria-label': title });
+  const close = () => dialog.close();
+  dialog.append(h('div', { class: 'dialog-top' }, h('h2', null, title), h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'إغلاق', onclick: close }, icon('x'))), h('div', { class: 'sheet-body' }, build(close)));
+  dialog.addEventListener('click', (event) => { if (event.target === dialog) close(); });   // النقر على الخلفية
+  dialog.addEventListener('close', () => { window.removeEventListener('hashchange', close); dialog.remove(); });
+  window.addEventListener('hashchange', close);
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
 export async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text);
@@ -104,7 +118,7 @@ export async function copyText(text) {
   }
 }
 
-export const LEVELS = { 1: 'متوسط', 2: 'متقدم', 3: 'تحدٍّ' };
+export const LEVELS = { 1: 'متوسط', 2: 'صعب', 3: 'متقدم' };
 
 export function levelBadge(level) {
   return h('span', { class: 'level', title: `المستوى: ${LEVELS[level]}` },
@@ -129,6 +143,7 @@ export const NOUN = {
   question: ['سؤال واحد', 'سؤالان', 'أسئلة', 'سؤالاً'],
   minute: ['دقيقة واحدة', 'دقيقتان', 'دقائق', 'دقيقة'],
   mark: ['علامة واحدة', 'علامتان', 'علامات', 'علامة'],
+  exercise: ['تمرين واحد', 'تمرينان', 'تمارين', 'تمريناً'],
   attempt: ['محاولة واحدة', 'محاولتان', 'محاولات', 'محاولة'],
   section: ['قسم واحد', 'قسمان', 'أقسام', 'قسماً'],
 };

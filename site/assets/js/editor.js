@@ -1,5 +1,6 @@
 // محرر Python خفيف: حقل نص شفاف فوق طبقة ملوّنة.
 // اختيار مقصود بدل CodeMirror: لا تبعيات، ويعمل مع لوحة مفاتيح الهاتف والتراجع (Ctrl+Z) الأصلي.
+// على الهاتف يطفو شريط الرموز فوق لوحة المفاتيح مباشرة، لأن الأقواس والنقطتين والشرطة مخفية في لوحاتها.
 
 import { h } from './dom.js';
 import { paint } from './highlight.js';
@@ -19,7 +20,7 @@ export function createEditor({ value = '', onChange, label = 'محرر الكو�
       onpointerdown: (event) => event.preventDefault(),   // يُبقي لوحة المفاتيح مفتوحة
       onclick: () => typeSymbol(symbol),
     }, symbol)));
-  const el = h('div', { class: `editor${plain ? ' plain' : ''}`, dir: 'ltr' }, h('div', { class: 'ed-main' }, gutter, body), keys);
+  const el = h('div', { class: `editor${plain ? ' plain' : ''}`, dir: 'ltr' }, h('div', { class: 'ed-main' }, gutter, body), h('div', { class: 'ed-keys-slot' }, keys));
 
   area.value = value;
 
@@ -119,10 +120,34 @@ export function createEditor({ value = '', onChange, label = 'محرر الكو�
       });
     }
   });
-  area.addEventListener('input', () => { render(); onChange?.(area.value); });
+  area.addEventListener('input', () => { render(); onChange?.(area.value); revealCaret(); });
   area.addEventListener('scroll', () => { layer.scrollLeft = area.scrollLeft; });
-  area.addEventListener('focus', () => el.classList.add('focused'));
-  area.addEventListener('blur', () => el.classList.remove('focused', 'tab-free'));
+  area.addEventListener('focus', () => { el.classList.add('focused'); followKeyboard(true); });
+  area.addEventListener('blur', () => { el.classList.remove('focused', 'tab-free'); followKeyboard(false); });
+
+  // ------------------------------------------------ لوحة مفاتيح الهاتف
+  const viewport = window.visualViewport;
+  function placeKeys() {
+    const covered = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
+    keys.style.setProperty('--keyboard', `${covered}px`);
+  }
+  function followKeyboard(on) {
+    if (!viewport || !matchMedia('(pointer: coarse)').matches) return;
+    el.classList.toggle('floating', on);
+    for (const type of ['resize', 'scroll']) {
+      viewport.removeEventListener(type, placeKeys);
+      if (on) viewport.addEventListener(type, placeKeys);
+    }
+    if (on) placeKeys();
+  }
+  // المتصفح يُظهر المؤشر فوق لوحة المفاتيح، لكنه لا يعرف شريط الرموز الذي فوقها
+  function revealCaret() {
+    if (!el.classList.contains('floating')) return;
+    const line = area.value.slice(0, area.selectionStart).split('\n').length;
+    const bottom = area.getBoundingClientRect().top + 14 + line * (parseFloat(getComputedStyle(area).lineHeight) || 26);
+    const limit = viewport.offsetTop + viewport.height - keys.offsetHeight - 12;
+    if (bottom > limit) window.scrollBy(0, bottom - limit);
+  }
 
   render();
   requestAnimationFrame(render);
