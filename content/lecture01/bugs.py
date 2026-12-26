@@ -8,6 +8,8 @@ hint : العَرَض الذي يلاحظه من يشغّل الكود (يظهر
 يتحقق tools/build.py أن الكود المعطوب يفشل في الاختبارات فعلاً وأن المصحح يجتازها.
 """
 
+from ..helpers import t
+
 BUGS = [
     # ------------------------------------------------------------------ 1
     dict(
@@ -657,3 +659,51 @@ class Book:
         ],
     ),
 ]
+
+BUGS.append(dict(
+    id="bug-15", title="نقطتان مفقودتان", category="أخطاء الصياغة", level=1, topics=["dataclass"], prelude="",
+    goal="يُحمَّل الملف، ويرفض العضو الذي بريده بلا `@`.",
+    hint="اقرأ السطر الذي تشير إليه الرسالة من آخره.",
+    code='''\
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Member:
+    member_id: str
+    email: str
+
+    def __post_init__(self) -> None:
+        if "@" not in self.email  #!
+            raise ValueError("invalid email")
+''',
+    fix=[('if "@" not in self.email\n', 'if "@" not in self.email:\n')],
+    explain=["كل سطر يفتح كتلة (`if` و `for` و `def` و `class` و `try`) ينتهي بنقطتين.", "`SyntaxError` تعني أن الملف لم يبدأ أصلاً، فلن يُطبع أي سطر سابق. وفي أسئلة الورقة اذكر نوع الخطأ والسطر معاً."],
+    rubric=["تحديد السطر", "إضافة النقطتين", "تسمية النوع `SyntaxError`"],
+    tests=[
+        t("العضو السليم", 'equal(Member("S001", "a@b.c").email, "a@b.c", "email")'),
+        t("البريد الخاطئ", 'raises(ValueError, Member, "S001", "ab.c")'),
+    ],
+))
+
+# مثال قصير لكل خطأ: يُعرض ناتجه قبل التصحيح وبعده
+DAY = "day = date(2026, 10, 1)\n"
+DEMOS = {
+    "bug-01": ('try:\n    print(Triangle(1, 2, 3).area())\nexcept ValueError as error:\n    print(error)', "0.0"),
+    "bug-02": ('print(Book("ISBN-1", 3).is_available)', "TypeError: Book() takes no arguments"),
+    "bug-03": ('loan = Loan(date(2026, 10, 15))\nprint(loan.is_overdue(date(2026, 10, 15)))', "True"),
+    "bug-04": ('library, book = Library(), Book("I", "t", "a", 2)\nlibrary.add_book(book)\n' + DAY + 'library.borrow("S001", "I", day)\ntry:\n    library.borrow("S001", "I", day)\nexcept AlreadyBorrowed:\n    print("refused,", book.available_copies, "left")', "refused, 0 left"),
+    "bug-05": ('try:\n    print(Blob().area())\nexcept TypeError as error:\n    print("TypeError")', "None"),
+    "bug-06": ('print(Hexagon(2).describe())', "TypeError"),
+    "bug-07": ('a, b = Drawing("a"), Drawing("b")\na.add(Square(2))\nprint(len(b.shapes))', "1"),
+    "bug-08": ('library = Library()\nlibrary.borrow("A").returned = True\nprint(len(library.active_loans))', "1"),
+    "bug-09": ('desk = LoanDesk()\n' + DAY + 'desk.lend("S001", "A", day)\ndesk.lend("S002", "B", day)\nprint(desk.return_book("S002", "B", day).book_isbn)', "LoanNotFound"),
+    "bug-10": ('print(AlreadyBorrowed("S001", "ISBN-1"))', "('S001', 'ISBN-1')"),
+    "bug-11": ('library = Library()\nlibrary.add_book(Book("I", "t", "a", 2))\nlibrary.add_member(Member("S001", "L", MemberType.STUDENT, "a@b.c"))\n' + DAY + 'print(try_borrow(library, "S001", "I", day))\nprint(try_borrow(library, "S001", "I", day))', "ok\nlibrary error"),
+    "bug-12": ('drawing = Drawing("t")\ndrawing.add(Circle(2))\nprint(round(drawing.total_area(), 2))', "0"),
+    "bug-13": ('drawing = LimitedDrawing("t", 2)\ndrawing.add(Square(2))\nprint(drawing.total_area())', "AttributeError"),
+    "bug-14": ('print(Book("I", 3, 0).available_copies)', "3"),
+    "bug-15": ('print(Member("S001", "a@b.c").email)', "SyntaxError: expected ':'"),
+}
+for bug in BUGS:
+    bug["demo"], bug["shows"] = DEMOS[bug["id"]]
