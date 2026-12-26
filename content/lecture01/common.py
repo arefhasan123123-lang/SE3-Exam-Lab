@@ -1,9 +1,8 @@
 """شيفرات المحاضرة الأولى المشتركة بين الشرح والأسئلة.
 
-المصدر: session01.pdf (الصفحات 5-11). الكود هنا هو كود المحاضرة مع إصلاح ما يمنعه
-من العمل فقط، وكل إصلاح مشروح للطالب في كتلة erratum داخل study.py:
-  * إضافة @dataclass الناقصة فوق Book.
-  * إضافة أسطر import وتعريف MemberType غير الموجودة في الملف المطبوع.
+المصدر: session01.pdf (الصفحات 5-11) وملفات الكود المرافقة للجلسة (session01.zip).
+الملف المطبوع يُسقط بعض الأسطر الموجودة في الكود المرافق، وهي مشروحة للطالب في
+كتلة erratum داخل study.py: ‏@dataclass فوق Book، وأسطر import، وتعريف MemberType.
 """
 
 SHAPE_BASE = '''\
@@ -208,6 +207,7 @@ MEMBER_CLASS = '''\
 class MemberType(Enum):
     STUDENT = "student"
     TEACHER = "teacher"
+    PUBLIC = "public"
 
 
 @dataclass(frozen=True)

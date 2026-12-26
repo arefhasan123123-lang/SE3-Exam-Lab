@@ -249,7 +249,7 @@ class Book:
 
 book = Book("ISBN-1", "Clean Code", "Robert C. Martin", 1)
 print(book.available_copies)''',
-                 why="بدون المزخرف لا يوجد مُنشئ يستقبل القيم، ولا أحد يستدعي `__post_init__`. لاحظ أن المزخرف هنا دون `frozen` لأن `available_copies` تتغير مع كل استعارة. وهذا الخطأ نفسه سؤال مثالي في قسم تصحيح الأخطاء."),
+                 why="بدون المزخرف لا يوجد مُنشئ يستقبل القيم، ولا أحد يستدعي `__post_init__`. لاحظ أن المزخرف هنا دون `frozen` لأن `available_copies` تتغير مع كل استعارة. المزخرف موجود في ملف الكود المرافق، والخطأ في النسخة المطبوعة وحدها. وهو سؤال مثالي في قسم تصحيح الأخطاء."),
             callout("trap", "`@dataclass` القابلة للتغيير تجعل الكائن **غير صالح** للاستخدام في `set` أو كمفتاح قاموس، بينما `frozen=True` تجعله صالحاً. السبب أنها تولّد `__eq__` وتعطّل `__hash__` ما دام الكائن قابلاً للتغيير."),
             dict(type="check", question="ما ناتج `Square(2) == Square(2.0)` مع تعريف المحاضرة؟",
                  options=["`False` لأنهما كائنان مختلفان", "`True` لأن المقارنة المولَّدة تقارن القيم", "`TypeError` لاختلاف النوع"], answer=1,
@@ -584,6 +584,7 @@ from enum import Enum
 class MemberType(Enum):
     STUDENT = "student"
     TEACHER = "teacher"
+    PUBLIC = "public"
 
 @dataclass(frozen=True)
 class Member:
@@ -593,7 +594,7 @@ class Member:
     email: str
 
 print(Member("S001", "Lina", MemberType.STUDENT, "lina@example.com"))''',
-                 why="الاختبارات تستخدم `MemberType.STUDENT` و `MemberType.TEACHER` فقط، لذلك عرّفناها كـ `Enum` بهاتين القيمتين. القيمتان النصيتان `student` و `teacher` من إضافتنا لأن الملف لا يذكرهما."),
+                 why="هذه الأسطر موجودة في ملف الكود المرافق للجلسة، وسقطت من النسخة المطبوعة فقط. `MemberType` هناك `Enum` بثلاث قيم: طالب ومدرّس وعام."),
             dict(type="whatif", title="حدود Book وMember", items=[
                 dict(change="إعادة نسخة لم تُستعر", prelude="library_core", code='''\
 book = Book("ISBN-1", "Clean Code", "Robert C. Martin", 2)

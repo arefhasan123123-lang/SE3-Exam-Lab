@@ -112,7 +112,7 @@ def check_comments(node, where: str) -> None:
                 check_comments(item, where)
 
 
-CODE_KEYS = {"code", "starter", "solution", "fixed", "buggy", "expected", "output", "original", "corrected", "tests", "vars", "originalOutput", "correctedOutput"}
+CODE_KEYS = {"demo", "code", "starter", "solution", "fixed", "buggy", "expected", "output", "original", "corrected", "tests", "vars", "originalOutput", "correctedOutput"}
 
 
 # --------------------------------------------------------------------- outputs
@@ -120,7 +120,7 @@ def build_output(question: dict, snippets: dict) -> dict:
     where = question["id"]
     prelude = snippets[question["prelude"]]["code"] if question.get("prelude") else ""
     variants = []
-    for values in question["variants"]:
+    for values in question.get("variants", [{}]):
         everything = dict(values)
         if "derive" in question:
             everything.update(question["derive"](values))
@@ -185,7 +185,9 @@ def build_writing(question: dict, snippets: dict) -> dict:
     require_pass(where, "الحل النموذجي", question["solution"], question["tests"], prelude)
     for index, code in enumerate(question.get("alternatives", []), 1):
         require_pass(where, f"الحل البديل {index}", code, question["tests"], prelude)
-    keep = ("id", "title", "kind", "level", "topics", "prompt", "requirements", "explain", "rubric")
+    if len(question.get("hints", [])) < 2:
+        fail(where, "التمرين يحتاج تلميحين متدرجين على الأقل")
+    keep = ("id", "title", "kind", "level", "topics", "prompt", "requirements", "hints", "explain", "rubric")
     return {**{k: question[k] for k in keep}, "prelude": question["prelude"] or None,
             "starter": question["starter"].rstrip("\n"), "solution": question["solution"].rstrip("\n"), "tests": tests}
 
@@ -215,8 +217,22 @@ def build_bug(question: dict, snippets: dict) -> dict:
         require_pass(where, f"الإصلاح البديل {index}", code, question["tests"], prelude)
     changed = [n2 + 1 for tag, _, _, start, end in difflib.SequenceMatcher(None, lines, fixed.split("\n"), autojunk=False).get_opcodes()
                if tag in ("replace", "insert") for n2 in range(start, end)]
-    keep = ("id", "title", "category", "level", "topics", "goal", "hint", "explain", "rubric")
-    return {**{k: question[k] for k in keep}, "prelude": question["prelude"] or None, "buggy": buggy, "fixed": fixed,
+    demo = None
+    if "demo" in question:
+        # الكود الخاطئ يجب أن يفشل بالطريقة المعلنة، والمصحح يجب أن يعطي ناتجاً مختلفاً دون استثناء
+        call = question["demo"].rstrip("\n")
+        before, after = run(f"{buggy}\n\n{call}", prelude), run(f"{fixed}\n\n{call}", prelude)
+        demo = dict(code=call, before=shown_output(before), after=shown_output(after))
+        if question["shows"] not in demo["before"]:
+            fail(where, f"العَرَض المعلن {question['shows']!r} غير موجود في: {demo['before']!r}")
+        if after["error"]:
+            fail(where, f"المثال يفشل بعد التصحيح: {after['error']}")
+        if demo["before"] == demo["after"]:
+            fail(where, "المثال لا يكشف الفرق بين الخاطئ والمصحح")
+        if before["error"] and question["category"] == "أخطاء الصياغة" and "SyntaxError" not in demo["before"] and "IndentationError" not in demo["before"]:
+            fail(where, "صُنّف كخطأ صياغة ولم يرفع SyntaxError")
+    keep = ("id", "title", "category", "level", "topics", "goal", "explain", "rubric")
+    return {**{k: question[k] for k in keep}, "hint": question.get("hint"), "demo": demo, "prelude": question["prelude"] or None, "buggy": buggy, "fixed": fixed,
             "bugLines": primary, "acceptLines": sorted(primary + accepted), "fixedLines": changed, "tests": tests}
 
 
@@ -231,12 +247,14 @@ def build_mcq(question: dict, snippets: dict) -> dict:
     if "verify" in question:
         result = run(question["verify"]["code"], snippets[question["verify"]["prelude"]]["code"])
         answer = question["options"][question["answer"]].strip("`")
-        if result["stdout"].strip() != answer or result["error"]:
-            fail(where, f"ناتج Python {shown_output(result)!r} لا يطابق المفتاح {answer!r}")
+        expected = question["verify"].get("prints", answer)
+        if result["stdout"].strip() != expected or result["error"]:
+            fail(where, f"ناتج Python {shown_output(result)!r} لا يطابق {expected!r}")
         verified = True
-    keep = ("id", "number", "page", "topics", "text", "options", "answer")
-    return {**{k: question[k] for k in keep}, "code": question.get("code"), "keyReason": question["key_reason"],
-            "explain": question["explain"], "whyNot": question["why_not"], "note": question.get("note"), "verified": verified}
+    keep = ("id", "topics", "text", "options", "answer")
+    return {**{k: question[k] for k in keep}, "code": question.get("code"), "keyReason": question.get("key_reason"),
+            "explain": question["explain"], "whyNot": question["why_not"], "note": question.get("note"), "verified": verified,
+            "number": question.get("number"), "page": question.get("page"), "official": question.get("official", True)}
 
 
 # --------------------------------------------------------------------- study
@@ -304,7 +322,10 @@ def build_study(section: dict, snippets: dict, ids: dict) -> dict:
                 item = dict(item)
                 key = item.get("prelude") or None
                 item["code"] = item["code"].rstrip("\n")
-                item["output"] = shown_output(run(item["code"], snippets[key]["code"] if key else ""))
+                result = run(item["code"], snippets[key]["code"] if key else "")
+                item["output"] = shown_output(result)
+                if result["error"] and not item.get("fails"):
+                    fail(where, f"«{item['change']}» ينتهي باستثناء غير معلن: {result['error']}")
                 items.append(item)
             block["items"] = items
         elif block["type"] == "erratum":
@@ -344,76 +365,155 @@ def check_table(check: dict, study: list) -> None:
 
 
 # --------------------------------------------------------------------- main
-def build_lecture(number: int) -> dict:
+LISTS = ("outputs", "writing", "bugs", "mcq")
+MINIMUM = {"outputs": 10, "writing": 10, "bugs": 10}
+
+
+def used_snippets(snippets: dict, node) -> dict:
+    """الأكواد المعطاة التي يشير إليها هذا الجزء فقط، كي لا يحمّل الهاتف ما لا يحتاجه."""
+    keys: set[str] = set()
+
+    def walk(item):
+        if isinstance(item, dict):
+            if item.get("prelude"):
+                keys.add(item["prelude"])
+            for value in item.values():
+                walk(value)
+        elif isinstance(item, list):
+            for value in item:
+                walk(value)
+
+    walk(node)
+    return {k: dict(title=v["title"], code=v["code"].rstrip("\n")) for k, v in snippets.items() if k in keys}
+
+
+def build_lecture(number: int, all_ids: dict) -> dict:
     source = importlib.import_module(f"content.lecture{number:02d}").LECTURE
+    where = f"lecture{number:02d}"
     snippets = source["snippets"]
     for key, snippet in snippets.items():
         if run(snippet["code"])["error"]:
-            fail(f"snippets/{key}", "الكود المعطى لا يعمل")
-    outputs = [build_output(q, snippets) for q in source["outputs"]]
-    writing = [build_writing(q, snippets) for q in source["writing"]]
-    bugs = [build_bug(q, snippets) for q in source["bugs"]]
-    mcq = [build_mcq(q, snippets) for q in source["mcq"]]
-    everything = outputs + writing + bugs + mcq
-    ids = {q["id"]: q for q in everything}
-    if len(ids) != len(everything):
-        fail("ids", "يوجد معرّف مكرر")
+            fail(f"{where}/snippets/{key}", f"الكود المعطى لا يعمل: {run(snippet['code'])['error']}")
+    bank = dict(
+        outputs=[build_output(q, snippets) for q in source["outputs"]],
+        writing=[build_writing(q, snippets) for q in source["writing"]],
+        bugs=[build_bug(q, snippets) for q in source["bugs"]],
+        mcq=[build_mcq(q, snippets) for q in source["mcq"]],
+    )
+    for name, least in MINIMUM.items():
+        if len(bank[name]) < least:
+            fail(where, f"{name}: {len(bank[name])} والحد الأدنى {least}")
+        if len({q["level"] for q in bank[name]}) < 3:
+            fail(where, f"{name}: لا تغطي المستويات الثلاثة")
+    ids = {q["id"]: q for name in LISTS for q in bank[name]}
+    if len(ids) != sum(len(bank[name]) for name in LISTS):
+        fail(where, "يوجد معرّف مكرر داخل المحاضرة")
+    for qid in ids:
+        if qid in all_ids:
+            fail(where, f"المعرّف {qid} مستخدم في المحاضرة {all_ids[qid]}")
+        all_ids[qid] = number
     study = [build_study(s, snippets, ids) for s in source["study"]]
     for check in source.get("table_checks", []):
         check_table(check, study)
     section_ids = {s["id"] for s in study}
+    if study[-1]["id"] != "review":
+        fail(where, "يجب أن تنتهي المحاضرة بقسم review")
     for key, topic in source["topics"].items():
         if topic["section"] not in section_ids:
-            fail(f"topics/{key}", "قسم دراسة غير موجود")
-    for item in everything + study:
+            fail(f"{where}/topics/{key}", "قسم دراسة غير موجود")
+    for item in [*ids.values(), *study]:
         for topic in item["topics"]:
             if topic not in source["topics"]:
                 fail(item["id"], f"موضوع غير معرّف {topic}")
-    lecture = dict(
-        number=number, title=source["title"], summary=source["summary"], source=source["source"], topics=source["topics"],
-        snippets={k: dict(title=v["title"], code=v["code"].rstrip("\n")) for k, v in snippets.items()},
-        study=study, outputs=outputs, writing=writing, bugs=bugs, mcq=mcq,
-    )
-    check_inline({k: lecture[k] for k in ("study", "outputs", "writing", "bugs", "mcq")}, f"lecture{number:02d}")
-    check_comments({k: lecture[k] for k in ("study", "outputs", "writing", "bugs", "mcq")}, f"lecture{number:02d}")
-    return lecture
+    check_inline(dict(study=study, **bank), where)
+    check_comments(dict(study=study, **bank), where)
+    return dict(number=number, title=source["title"], summary=source["summary"], topics=source["topics"], snippets=snippets, study=study, bank=bank)
+
+
+def index_entry(question: dict, name: str) -> dict:
+    """ما تحتاجه القوائم ولوحة التقدم وتوليد الامتحان دون تحميل السؤال نفسه."""
+    entry = dict(id=question["id"], topics=question["topics"])
+    if name == "mcq":
+        entry.update(number=question["number"], official=question["official"])
+    else:
+        entry.update(title=question["title"], level=question["level"])
+        label = question.get("kind") or question.get("category")
+        if label:
+            entry["label"] = label
+    if name == "outputs":
+        entry["variants"] = len(question["variants"])
+    return entry
+
+
+def check_duplicates(lectures: list[dict]) -> None:
+    seen: dict[str, str] = {}
+    for lecture in lectures:
+        for name, field in (("outputs", None), ("writing", "starter"), ("bugs", "buggy"), ("mcq", "text")):
+            for question in lecture["bank"][name]:
+                bodies = [v["code"] for v in question["variants"]] if name == "outputs" else [question[field] + (question.get("code") or "") + "".join(question.get("prompt", []))]
+                for body in bodies:
+                    key = re.sub(r"\s+", "", body)
+                    if key in seen and seen[key] != question["id"]:
+                        fail(question["id"], f"محتواه مطابق للسؤال {seen[key]}")
+                    seen[key] = question["id"]
+
+
+def dump(value) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
-    check_only = "--check" in sys.argv[1:]
+    arguments = sys.argv[1:]
+    check_only = "--check" in arguments
+    only = {int(a) for a in arguments if a.isdigit()}      # python tools/build.py 3  : تحقق سريع من محاضرة واحدة
     course = dict(importlib.import_module("content.course").COURSE)
     files: dict[str, str] = {}
-    lectures = []
+    built, metas, all_ids = [], [], {}
     for meta in course["lectures"]:
         meta = dict(meta)
+        if only and meta["number"] not in only:
+            continue
         if meta["available"]:
-            lecture = build_lecture(meta["number"])
-            text = json.dumps(lecture, ensure_ascii=False, separators=(",", ":"))
-            name = f"lecture-{meta['number']:02d}.json"
-            files[name] = text
-            meta.update(file=name, version=hashlib.sha256(text.encode()).hexdigest()[:10], summary=lecture["summary"],
-                        counts={k: len(lecture[k]) for k in ("study", "outputs", "writing", "bugs", "mcq")},
-                        minutes=sum(s["minutes"] for s in lecture["study"]))
-            print(f"المحاضرة {meta['number']}: {meta['counts']}")
-        lectures.append(meta)
-    course["lectures"] = lectures
+            lecture = build_lecture(meta["number"], all_ids)
+            built.append(lecture)
+            for part, body in (("study", lecture["study"]), ("bank", lecture["bank"])):
+                content = dict(study=body) if part == "study" else body
+                text = dump(dict(number=meta["number"], snippets=used_snippets(lecture["snippets"], body), **content))
+                name = f"lecture-{meta['number']:02d}.{part}.json"
+                files[name] = text
+                meta[part + "File"] = f"{name}?v={hashlib.sha256(text.encode()).hexdigest()[:10]}"
+            meta.update(summary=lecture["summary"], topics=lecture["topics"],
+                        sections=[dict(id=s["id"], title=s["title"], minutes=s["minutes"]) for s in lecture["study"]],
+                        **{name: [index_entry(q, name) for q in lecture["bank"][name]] for name in LISTS})
+            print(f"المحاضرة {meta['number']}: دراسة {len(lecture['study'])}، " + "، ".join(f"{n} {len(lecture['bank'][n])}" for n in LISTS))
+        metas.append(meta)
+    check_duplicates(built)
+    course["lectures"] = metas
     teaser = course["teaser"]
     if run(teaser["code"])["stdout"].strip() != teaser["options"][teaser["answer"]]:
         fail("course/teaser", "الإجابة لا تطابق Python")
-    files["course.json"] = json.dumps(course, ensure_ascii=False, indent=1)
+    files["course.json"] = dump(course)
 
+    totals = {n: sum(len(l["bank"][n]) for l in built) for n in LISTS}
+    print(f"المجموع: {totals}، تمارين برمجية {totals['outputs'] + totals['writing'] + totals['bugs']}")
     print(f"نُفّذ {counts['programs']} برنامجاً و {counts['tests']} اختباراً بـ Python {sys.version.split()[0]}")
     if problems:
         print(f"\n{len(problems)} مشكلة:")
         for problem in problems:
             print("  ✗", problem)
         return 1
+    if only:
+        print("المحتوى المحدد سليم (لم تُكتب ملفات)")
+        return 0
     if check_only:
         stale = [n for n, text in files.items() if not (DATA / n).exists() or (DATA / n).read_text(encoding="utf-8") != text]
         print("ملفات قديمة، شغّل tools/build.py: " + ", ".join(stale) if stale else "المحتوى سليم وملفات البيانات محدّثة")
         return 1 if stale else 0
     DATA.mkdir(parents=True, exist_ok=True)
+    for old in DATA.glob("*.json"):
+        if old.name not in files:
+            old.unlink()
     for name, text in files.items():
         (DATA / name).write_text(text, encoding="utf-8", newline="\n")
         print(f"كُتب site/data/{name} ({len(text.encode()) // 1024} KB)")
